@@ -170,7 +170,21 @@ export class RedemptionQueue {
         status: 'queued',
         deliveryAttempts: 0,
       });
-      this.store.create(record);
+      try {
+        this.store.create(record);
+      } catch (error) {
+        // A durable store may observe the same key from another worker between
+        // the lookup above and this atomic create.
+        const raced = this.store.findByIdempotencyKey(input.idempotencyKey);
+        if (raced) {
+          if (sameRequest(raced, input)) return raced;
+          throw new RedemptionQueueError(
+            'IDEMPOTENCY_CONFLICT',
+            'idempotency key was concurrently used with a different redemption request',
+          );
+        }
+        throw error;
+      }
       this.counters.queued += 1;
       this.emit({ type: 'queued', id: record.id, at: input.nowSeconds });
       return record;
