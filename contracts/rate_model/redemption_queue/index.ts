@@ -43,6 +43,7 @@ export interface RedemptionRecord {
   readonly assetAddress: string;
   readonly amount: bigint;
   readonly queuedAt: number;
+  readonly cooldownSeconds: number;
   readonly unlockAt: number;
   readonly status: RedemptionStatus;
   readonly deliveryAttempts: number;
@@ -124,7 +125,7 @@ function sameRequest(record: RedemptionRecord, input: EnqueueRedemptionInput): b
   return record.userAddress === input.userAddress
     && record.assetAddress === input.assetAddress
     && record.amount === input.amount
-    && record.unlockAt === input.nowSeconds + input.cooldownSeconds;
+    && record.cooldownSeconds === input.cooldownSeconds;
 }
 
 export class RedemptionQueue {
@@ -163,6 +164,7 @@ export class RedemptionQueue {
         assetAddress: input.assetAddress,
         amount: input.amount,
         queuedAt: input.nowSeconds,
+        cooldownSeconds: input.cooldownSeconds,
         unlockAt: input.nowSeconds + input.cooldownSeconds,
         status: 'queued',
         deliveryAttempts: 0,
