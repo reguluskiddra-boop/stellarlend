@@ -18,7 +18,13 @@ describe('admin redemption queue controller (#1904)', () => {
       onEvent: (event) => events.push(event),
     });
 
-    expect(() => controller.enqueue('outsider', input)).toThrow(RedemptionQueueError);
+    try {
+      controller.enqueue('outsider', input);
+      throw new Error('expected unauthorized admin action to fail');
+    } catch (error) {
+      expect(error).toBeInstanceOf(RedemptionQueueError);
+      expect((error as RedemptionQueueError).code).toBe('UNAUTHORIZED');
+    }
     const queued = controller.enqueue('admin-1', input);
     const deliver = vi.fn(async () => 'tx-123');
     const completed = await controller.deliver('admin-1', queued.id, 530, deliver);
