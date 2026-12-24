@@ -62,7 +62,7 @@ describe('idempotent redemption queue (#1904)', () => {
     const result = await queue.enqueue(request());
 
     expect(result.idempotencyKey).toBe('redeem-001');
-    expect(queue.list()).toHaveLength(1);
+    expect(await queue.list()).toHaveLength(1);
   });
 
   it('preserves the stable key when delivery succeeds but completion persistence fails', async () => {
@@ -129,7 +129,7 @@ describe('idempotent redemption queue (#1904)', () => {
 
   it('coalesces concurrent deliveries into one downstream call', async () => {
     const queue = new RedemptionQueue();
-    queue.enqueue(request());
+    await queue.enqueue(request());
     let resolveDelivery!: (value: string) => void;
     const deliver = vi.fn(() => new Promise<string>((resolve) => { resolveDelivery = resolve; }));
 
