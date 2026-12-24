@@ -221,9 +221,19 @@ export class RedemptionQueue {
     catch (error) { throw new RedemptionQueueError('STORE_FAILED', 'could not list redemption records', error); }
   }
 
-  async deliver(id: string, nowSeconds: number, deliver: RedemptionDelivery): Promise<RedemptionRecord> {
+  deliver(id: string, nowSeconds: number, deliver: RedemptionDelivery): Promise<RedemptionRecord> {
     const active = this.inFlight.get(id);
     if (active) return active;
+    // Register before any store I/O so concurrent calls in this process coalesce.
+    const operation = Promise.resolve().then(() => this.performDelivery(id, nowSeconds, deliver));
+    this.inFlight.set(id, operation);
+    void operation.finally(() => {
+      if (this.inFlight.get(id) === operation) this.inFlight.delete(id);
+    }).catch(() => undefined);
+    return operation;
+  }
+
+  private async performDelivery(id: string, nowSeconds: number, deliver: RedemptionDelivery): Promise<RedemptionRecord> {
     const record = await this.requireRecord(id);
     if (record.status === 'delivered') return record;
     if (!validTime(nowSeconds)) throw new RedemptionQueueError('INVALID_INPUT', 'nowSeconds must be a non-negative safe integer');
@@ -240,30 +250,25 @@ export class RedemptionQueue {
     }
     this.counters.deliveryAttempts += 1;
     this.emit({ type: 'delivery_started', id, attempt, at: nowSeconds });
-
-    const operation = Promise.resolve().then(async (): Promise<RedemptionRecord> => {
-      try {
-        const receipt = await deliver(started, started.idempotencyKey);
-        const completed: RedemptionRecord = Object.freeze({
-          ...started, status: 'delivered', deliveredAt: nowSeconds,
-          ...(receipt !== undefined ? { receipt } : {}),
-        });
-        try { await this.store.update(completed); }
-        catch (error) {
-          throw new RedemptionQueueError('STORE_FAILED', 'delivery completed but its result could not be persisted; retry with the same idempotency key', error);
-        }
-        this.counters.delivered += 1;
-        this.emit({ type: 'delivered', id, at: nowSeconds });
-        return completed;
-      } catch (error) {
-        this.counters.deliveryFailures += 1;
-        this.emit({ type: 'delivery_failed', id, attempt, at: nowSeconds });
-        if (error instanceof RedemptionQueueError && error.code === 'STORE_FAILED') throw error;
-        throw new RedemptionQueueError('DELIVERY_FAILED', `redemption delivery failed: ${error instanceof Error ? error.message : String(error)}`, error);
-      } finally { this.inFlight.delete(id); }
-    });
-    this.inFlight.set(id, operation);
-    return operation;
+    try {
+      const receipt = await deliver(started, started.idempotencyKey);
+      const completed: RedemptionRecord = Object.freeze({
+        ...started, status: 'delivered', deliveredAt: nowSeconds,
+        ...(receipt !== undefined ? { receipt } : {}),
+      });
+      try { await this.store.update(completed); }
+      catch (error) {
+        throw new RedemptionQueueError('STORE_FAILED', 'delivery completed but its result could not be persisted; retry with the same idempotency key', error);
+      }
+      this.counters.delivered += 1;
+      this.emit({ type: 'delivered', id, at: nowSeconds });
+      return completed;
+    } catch (error) {
+      this.counters.deliveryFailures += 1;
+      this.emit({ type: 'delivery_failed', id, attempt, at: nowSeconds });
+      if (error instanceof RedemptionQueueError && error.code === 'STORE_FAILED') throw error;
+      throw new RedemptionQueueError('DELIVERY_FAILED', `redemption delivery failed: ${error instanceof Error ? error.message : String(error)}`, error);
+    }
   }
 
   private async requireRecord(id: string): Promise<RedemptionRecord> {
