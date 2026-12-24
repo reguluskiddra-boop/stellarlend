@@ -1,21 +1,13 @@
 /**
  * Admin controls for the idempotent rate-model redemption queue (issue #1904).
- * All state and delivery semantics live in the rate-model queue; this layer
- * adds an explicit operator allow-list and admin audit events.
  */
 import {
-  RedemptionQueue,
-  RedemptionQueueError,
-  type EnqueueRedemptionInput,
-  type RedemptionDelivery,
-  type RedemptionQueueEvent,
-  type RedemptionQueueMetrics,
-  type RedemptionQueueStore,
-  type RedemptionRecord,
+  RedemptionQueue, RedemptionQueueError,
+  type EnqueueRedemptionInput, type RedemptionDelivery, type RedemptionQueueEvent,
+  type RedemptionQueueMetrics, type RedemptionQueueStore, type RedemptionRecord,
 } from '../rate_model/redemption_queue/index';
 
 export { RedemptionQueueError };
-
 const OPERATOR_ID = /^[A-Za-z0-9:_.-]{1,128}$/;
 
 export interface AdminRedemptionQueueOptions {
@@ -23,9 +15,7 @@ export interface AdminRedemptionQueueOptions {
   readonly store?: RedemptionQueueStore;
   readonly onEvent?: (event: AdminRedemptionQueueEvent) => void;
 }
-
-export type AdminRedemptionQueueEvent =
-  | RedemptionQueueEvent
+export type AdminRedemptionQueueEvent = RedemptionQueueEvent
   | { readonly type: 'admin_action'; readonly action: 'enqueue' | 'deliver'; readonly actor: string; readonly redemptionId: string };
 
 export class AdminRedemptionQueueController {
@@ -46,48 +36,31 @@ export class AdminRedemptionQueueController {
     }
     this.operators = operators;
     this.onEvent = options.onEvent;
-    this.queue = new RedemptionQueue({
-      store: options.store,
-      onEvent: (event) => this.emit(event),
-    });
+    this.queue = new RedemptionQueue({ store: options.store, onEvent: (event) => this.emit(event) });
   }
 
-  get metrics(): RedemptionQueueMetrics {
-    return this.queue.metrics;
-  }
+  get metrics(): RedemptionQueueMetrics { return this.queue.metrics; }
 
-  enqueue(actor: string, input: EnqueueRedemptionInput): RedemptionRecord {
+  async enqueue(actor: string, input: EnqueueRedemptionInput): Promise<RedemptionRecord> {
     this.authorize(actor);
-    const record = this.queue.enqueue(input);
+    const record = await this.queue.enqueue(input);
     this.emit({ type: 'admin_action', action: 'enqueue', actor, redemptionId: record.id });
     return record;
   }
-
-  deliver(actor: string, id: string, nowSeconds: number, adapter: RedemptionDelivery): Promise<RedemptionRecord> {
+  async deliver(actor: string, id: string, nowSeconds: number, adapter: RedemptionDelivery): Promise<RedemptionRecord> {
     this.authorize(actor);
     this.emit({ type: 'admin_action', action: 'deliver', actor, redemptionId: id });
     return this.queue.deliver(id, nowSeconds, adapter);
   }
-
-  get(id: string): RedemptionRecord | undefined {
-    return this.queue.get(id);
-  }
-
-  list(): readonly RedemptionRecord[] {
-    return this.queue.list();
-  }
+  get(id: string): Promise<RedemptionRecord | undefined> { return this.queue.get(id); }
+  list(): Promise<readonly RedemptionRecord[]> { return this.queue.list(); }
 
   private authorize(actor: string): void {
     if (typeof actor !== 'string' || !this.operators.has(actor)) {
       throw new RedemptionQueueError('UNAUTHORIZED', 'actor is not an authorised redemption queue operator');
     }
   }
-
   private emit(event: AdminRedemptionQueueEvent): void {
-    try {
-      this.onEvent?.(event);
-    } catch {
-      // Admin audit sinks must not change queue outcomes.
-    }
+    try { this.onEvent?.(event); } catch { /* Audit sinks must not change queue outcomes. */ }
   }
 }
