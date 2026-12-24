@@ -14,7 +14,8 @@ export type RedemptionQueueErrorCode =
   | 'NOT_FOUND'
   | 'COOLDOWN_NOT_MET'
   | 'DELIVERY_FAILED'
-  | 'STORE_FAILED';
+  | 'STORE_FAILED'
+  | 'UNAUTHORIZED';
 
 export class RedemptionQueueError extends Error {
   constructor(
