@@ -45,6 +45,32 @@ describe('admin redemption queue controller (#1904)', () => {
     });
   });
 
+  it('audits an authorized delivery attempt even when the adapter fails', async () => {
+    const events: unknown[] = [];
+    const controller = new AdminRedemptionQueueController({
+      operators: ['admin-1'],
+      onEvent: (event) => events.push(event),
+    });
+    const queued = controller.enqueue('admin-1', input);
+
+    await expect(
+      controller.deliver('admin-1', queued.id, 530, async () => {
+        throw new Error('delivery provider unavailable');
+      }),
+    ).rejects.toMatchObject({ code: 'DELIVERY_FAILED' });
+
+    expect(events).toContainEqual({
+      type: 'admin_action',
+      action: 'deliver',
+      actor: 'admin-1',
+      redemptionId: queued.id,
+    });
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'delivery_failed',
+      id: queued.id,
+    }));
+  });
+
   it('rejects empty or malformed operator rosters', () => {
     expect(() => new AdminRedemptionQueueController({ operators: [] })).toThrow(RedemptionQueueError);
     expect(() => new AdminRedemptionQueueController({ operators: ['not an id'] })).toThrow(RedemptionQueueError);
