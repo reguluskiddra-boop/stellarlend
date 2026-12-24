@@ -142,6 +142,25 @@ describe('idempotent redemption queue (#1904)', () => {
     expect(deliver).toHaveBeenCalledTimes(1);
   });
 
+  it('clears the in-flight operation when a delivery adapter throws synchronously', async () => {
+    const queue = new RedemptionQueue();
+    queue.enqueue(request());
+    const synchronousFailure = vi.fn(() => {
+      throw new Error('synchronous provider failure');
+    });
+
+    await expect(queue.deliver('redeem-001', 1_060, synchronousFailure)).rejects.toMatchObject({
+      code: 'DELIVERY_FAILED',
+    });
+
+    const retry = vi.fn(async (_record: RedemptionRecord, key: string) => `recovered:${key}`);
+    const result = await queue.deliver('redeem-001', 1_061, retry);
+
+    expect(result.status).toBe('delivered');
+    expect(result.deliveryAttempts).toBe(2);
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
   it('allows a failed delivery to be retried with the same stable key', async () => {
     const store = new InMemoryRedemptionQueueStore();
     const queue = new RedemptionQueue({ store });
