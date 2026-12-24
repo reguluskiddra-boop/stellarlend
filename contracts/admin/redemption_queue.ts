@@ -65,10 +65,8 @@ export class AdminRedemptionQueueController {
 
   deliver(actor: string, id: string, nowSeconds: number, adapter: RedemptionDelivery): Promise<RedemptionRecord> {
     this.authorize(actor);
-    return this.queue.deliver(id, nowSeconds, adapter).then((record) => {
-      this.emit({ type: 'admin_action', action: 'deliver', actor, redemptionId: id });
-      return record;
-    });
+    this.emit({ type: 'admin_action', action: 'deliver', actor, redemptionId: id });
+    return this.queue.deliver(id, nowSeconds, adapter);
   }
 
   get(id: string): RedemptionRecord | undefined {
