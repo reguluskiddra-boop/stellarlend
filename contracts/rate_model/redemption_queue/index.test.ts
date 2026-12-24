@@ -18,30 +18,30 @@ const request = (overrides: Partial<Parameters<RedemptionQueue['enqueue']>[0]> =
 });
 
 describe('idempotent redemption queue (#1904)', () => {
-  it('returns the original record for a replayed idempotency key', () => {
+  it('returns the original record for a replayed idempotency key', async () => {
     const queue = new RedemptionQueue();
-    const first = queue.enqueue(request());
-    const replay = queue.enqueue(request({ nowSeconds: 1_030 }));
+    const first = await queue.enqueue(request());
+    const replay = await queue.enqueue(request({ nowSeconds: 1_030 }));
 
     expect(replay).toEqual(first);
-    expect(queue.list()).toHaveLength(1);
+    expect(await queue.list()).toHaveLength(1);
     expect(queue.metrics.queued).toBe(1);
   });
 
-  it('rejects reuse of a key with a different redemption payload', () => {
+  it('rejects reuse of a key with a different redemption payload', async () => {
     const queue = new RedemptionQueue();
-    queue.enqueue(request());
+    await queue.enqueue(request());
 
-    expect(() => queue.enqueue(request({ amount: 6000n }))).toThrow(RedemptionQueueError);
+    await expect(queue.enqueue(request({ amount: 6000n }))).rejects.toBeInstanceOf(RedemptionQueueError);
     try {
-      queue.enqueue(request({ amount: 6000n }));
+      await queue.enqueue(request({ amount: 6000n }));
     } catch (error) {
       expect((error as RedemptionQueueError).code).toBe('IDEMPOTENCY_CONFLICT');
     }
     expect(queue.list()).toHaveLength(1);
   });
 
-  it('handles a concurrent create race without duplicating a redemption', () => {
+  it('handles a concurrent create race without duplicating a redemption', async () => {
     const backing = new InMemoryRedemptionQueueStore();
     let firstCreate = true;
     const racingStore = {
@@ -49,7 +49,7 @@ describe('idempotent redemption queue (#1904)', () => {
       findByIdempotencyKey: (key: string) => backing.findByIdempotencyKey(key),
       list: () => backing.list(),
       update: (record: RedemptionRecord) => backing.update(record),
-      create: (record: RedemptionRecord) => {
+      create: async (record: RedemptionRecord) => {
         if (firstCreate) {
           firstCreate = false;
           backing.create(record);
@@ -59,7 +59,7 @@ describe('idempotent redemption queue (#1904)', () => {
       },
     };
     const queue = new RedemptionQueue({ store: racingStore });
-    const result = queue.enqueue(request());
+    const result = await queue.enqueue(request());
 
     expect(result.idempotencyKey).toBe('redeem-001');
     expect(queue.list()).toHaveLength(1);
@@ -81,13 +81,13 @@ describe('idempotent redemption queue (#1904)', () => {
       },
     };
     const queue = new RedemptionQueue({ store });
-    queue.enqueue(request());
+    await queue.enqueue(request());
     const adapter = vi.fn(async (_record: RedemptionRecord, key: string) => `receipt:${key}`);
 
     await expect(queue.deliver('redeem-001', 1_060, adapter)).rejects.toMatchObject({
       code: 'STORE_FAILED',
     });
-    expect(backing.get('redeem-001')?.status).toBe('queued');
+    expect((await backing.get('redeem-001'))?.status).toBe('queued');
 
     failCompletionWrite = false;
     const retried = await queue.deliver('redeem-001', 1_061, adapter);
@@ -102,9 +102,9 @@ describe('idempotent redemption queue (#1904)', () => {
 
   it('validates identifiers, positive amounts and safe timestamps', () => {
     const queue = new RedemptionQueue();
-    expect(() => queue.enqueue(request({ amount: 0n }))).toThrow(/invalid identifier, amount, or timestamp/);
-    expect(() => queue.enqueue(request({ idempotencyKey: 'bad key' }))).toThrow(RedemptionQueueError);
-    expect(() => queue.enqueue(request({ nowSeconds: Number.MAX_SAFE_INTEGER, cooldownSeconds: 1 }))).toThrow(RedemptionQueueError);
+    await expect(queue.enqueue(request({ amount: 0n }))).rejects.toThrow(/invalid identifier, amount, or timestamp/);
+    await expect(queue.enqueue(request({ idempotencyKey: 'bad key' }))).rejects.toBeInstanceOf(RedemptionQueueError);
+    await expect(queue.enqueue(request({ nowSeconds: Number.MAX_SAFE_INTEGER, cooldownSeconds: 1 }))).rejects.toBeInstanceOf(RedemptionQueueError);
   });
 
   it('waits for cooldown and marks a successful delivery exactly once', async () => {
@@ -179,19 +179,19 @@ describe('idempotent redemption queue (#1904)', () => {
     expect(queue.metrics.deliveryFailures).toBe(1);
   });
 
-  it('uses the injected store to retain idempotency state across queue instances', () => {
+  it('uses the injected store to retain idempotency state across queue instances', async () => {
     const store = new InMemoryRedemptionQueueStore();
     const first = new RedemptionQueue({ store });
-    const original = first.enqueue(request());
+    const original = await first.enqueue(request());
     const restarted = new RedemptionQueue({ store });
 
-    expect(restarted.enqueue(request({ nowSeconds: 1_020 }))).toEqual(original);
+    expect(await restarted.enqueue(request({ nowSeconds: 1_020 }))).toEqual(original);
     expect(restarted.list()).toHaveLength(1);
   });
 
-  it('isolates observability hook failures', () => {
+  it('isolates observability hook failures', async () => {
     const queue = new RedemptionQueue({ onEvent: () => { throw new Error('sink down'); } });
     expect(() => queue.enqueue(request())).not.toThrow();
-    expect(queue.get('redeem-001')?.status).toBe('queued');
+    expect((await queue.get('redeem-001'))?.status).toBe('queued');
   });
 });
