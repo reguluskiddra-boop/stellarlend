@@ -65,6 +65,41 @@ describe('idempotent redemption queue (#1904)', () => {
     expect(queue.list()).toHaveLength(1);
   });
 
+  it('preserves the stable key when delivery succeeds but completion persistence fails', async () => {
+    const backing = new InMemoryRedemptionQueueStore();
+    let failCompletionWrite = true;
+    const store = {
+      get: (id: string) => backing.get(id),
+      findByIdempotencyKey: (key: string) => backing.findByIdempotencyKey(key),
+      create: (record: RedemptionRecord) => backing.create(record),
+      list: () => backing.list(),
+      update: (record: RedemptionRecord) => {
+        if (record.status === 'delivered' && failCompletionWrite) {
+          throw new Error('database temporarily unavailable');
+        }
+        backing.update(record);
+      },
+    };
+    const queue = new RedemptionQueue({ store });
+    queue.enqueue(request());
+    const adapter = vi.fn(async (_record: RedemptionRecord, key: string) => `receipt:${key}`);
+
+    await expect(queue.deliver('redeem-001', 1_060, adapter)).rejects.toMatchObject({
+      code: 'STORE_FAILED',
+    });
+    expect(backing.get('redeem-001')?.status).toBe('queued');
+
+    failCompletionWrite = false;
+    const retried = await queue.deliver('redeem-001', 1_061, adapter);
+    expect(retried.status).toBe('delivered');
+    expect(retried.deliveryAttempts).toBe(2);
+    expect(adapter).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ idempotencyKey: 'redeem-001' }),
+      'redeem-001',
+    );
+  });
+
   it('validates identifiers, positive amounts and safe timestamps', () => {
     const queue = new RedemptionQueue();
     expect(() => queue.enqueue(request({ amount: 0n }))).toThrow(/invalid identifier, amount, or timestamp/);
