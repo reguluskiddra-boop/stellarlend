@@ -4,6 +4,7 @@ import {
   RedemptionQueue,
   RedemptionQueueError,
   type RedemptionQueueEvent,
+  type RedemptionRecord,
 } from './index';
 
 const request = (overrides: Partial<Parameters<RedemptionQueue['enqueue']>[0]> = {}) => ({
@@ -51,7 +52,7 @@ describe('idempotent redemption queue (#1904)', () => {
     const events: RedemptionQueueEvent[] = [];
     const queue = new RedemptionQueue({ onEvent: (event) => events.push(event) });
     queue.enqueue(request());
-    const deliver = vi.fn(async (_record, key: string) => `receipt:${key}`);
+    const deliver = vi.fn(async (_record: RedemptionRecord, key: string) => `receipt:${key}`);
 
     await expect(queue.deliver('redeem-001', 1_059, deliver)).rejects.toMatchObject({
       code: 'COOLDOWN_NOT_MET',
