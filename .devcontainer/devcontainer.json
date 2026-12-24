@@ -103,7 +103,6 @@
   },
 
   "postCreateCommand": "bash bootstrap.sh",
-  "postStartCommand": "npm run dev",
   "mounts": [
     "source=${localEnv:HOME}/.cargo/registry,target=/usr/local/cargo/registry,type=bind",
     "source=${localEnv:HOME}/.cargo/git,target=/usr/local/cargo/git,type=bind"
