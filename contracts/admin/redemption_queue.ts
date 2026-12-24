@@ -81,7 +81,7 @@ export class AdminRedemptionQueueController {
 
   private authorize(actor: string): void {
     if (typeof actor !== 'string' || !this.operators.has(actor)) {
-      throw new RedemptionQueueError('INVALID_INPUT', 'actor is not an authorised redemption queue operator');
+      throw new RedemptionQueueError('UNAUTHORIZED', 'actor is not an authorised redemption queue operator');
     }
   }
 
