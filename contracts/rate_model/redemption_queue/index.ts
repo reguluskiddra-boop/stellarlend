@@ -244,13 +244,24 @@ export class RedemptionQueue {
           deliveredAt: nowSeconds,
           ...(receipt !== undefined ? { receipt } : {}),
         });
-        this.store.update(completed);
+        try {
+          this.store.update(completed);
+        } catch (error) {
+          throw new RedemptionQueueError(
+            'STORE_FAILED',
+            'delivery completed but its result could not be persisted; retry with the same idempotency key',
+            error,
+          );
+        }
         this.counters.delivered += 1;
         this.emit({ type: 'delivered', id, at: nowSeconds });
         return completed;
       } catch (error) {
         this.counters.deliveryFailures += 1;
         this.emit({ type: 'delivery_failed', id, attempt, at: nowSeconds });
+        if (error instanceof RedemptionQueueError && error.code === 'STORE_FAILED') {
+          throw error;
+        }
         throw new RedemptionQueueError(
           'DELIVERY_FAILED',
           `redemption delivery failed: ${error instanceof Error ? error.message : String(error)}`,
