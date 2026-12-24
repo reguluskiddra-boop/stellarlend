@@ -183,7 +183,7 @@ export class RedemptionQueue {
             'idempotency key was concurrently used with a different redemption request',
           );
         }
-        throw error;
+        throw new RedemptionQueueError('STORE_FAILED', 'could not persist redemption record', error);
       }
       this.counters.queued += 1;
       this.emit({ type: 'queued', id: record.id, at: input.nowSeconds });
@@ -225,7 +225,13 @@ export class RedemptionQueue {
 
     const attempt = record.deliveryAttempts + 1;
     const started: RedemptionRecord = Object.freeze({ ...record, deliveryAttempts: attempt });
-    this.store.update(started);
+    try {
+      this.store.update(started);
+    } catch (error) {
+      const failure = new RedemptionQueueError('STORE_FAILED', 'could not persist redemption delivery attempt', error);
+      this.reject(id, failure);
+      throw failure;
+    }
     this.counters.deliveryAttempts += 1;
     this.emit({ type: 'delivery_started', id, attempt, at: nowSeconds });
 
