@@ -131,13 +131,16 @@ describe('idempotent redemption queue (#1904)', () => {
     const queue = new RedemptionQueue();
     await queue.enqueue(request());
     let resolveDelivery!: (value: string) => void;
-    const deliver = vi.fn(() => new Promise<string>((resolve) => { resolveDelivery = resolve; }));
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const deliver = vi.fn(() => {
+      markStarted();
+      return new Promise<string>((resolve) => { resolveDelivery = resolve; });
+    });
 
     const first = queue.deliver('redeem-001', 1_060, deliver);
     const second = queue.deliver('redeem-001', 1_060, deliver);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await started;
     resolveDelivery('shared-receipt');
 
     const [a, b] = await Promise.all([first, second]);
@@ -167,7 +170,7 @@ describe('idempotent redemption queue (#1904)', () => {
   it('allows a failed delivery to be retried with the same stable key', async () => {
     const store = new InMemoryRedemptionQueueStore();
     const queue = new RedemptionQueue({ store });
-    queue.enqueue(request());
+    await queue.enqueue(request());
     const failing = vi.fn(async () => { throw new Error('temporary outage'); });
 
     await expect(queue.deliver('redeem-001', 1_060, failing)).rejects.toMatchObject({
