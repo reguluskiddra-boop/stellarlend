@@ -235,7 +235,9 @@ export class RedemptionQueue {
     this.counters.deliveryAttempts += 1;
     this.emit({ type: 'delivery_started', id, attempt, at: nowSeconds });
 
-    const operation = (async (): Promise<RedemptionRecord> => {
+    // Defer adapter invocation until after the promise is registered. An
+    // adapter may throw synchronously despite its Promise-returning type.
+    const operation = Promise.resolve().then(async (): Promise<RedemptionRecord> => {
       try {
         const receipt = await deliver(started, started.idempotencyKey);
         const completed: RedemptionRecord = Object.freeze({
@@ -270,7 +272,7 @@ export class RedemptionQueue {
       } finally {
         this.inFlight.delete(id);
       }
-    })();
+    });
 
     this.inFlight.set(id, operation);
     return operation;
