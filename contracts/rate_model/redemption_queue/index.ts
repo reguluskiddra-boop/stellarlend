@@ -207,7 +207,7 @@ export class RedemptionQueue {
    * The adapter MUST deduplicate that key durably; this queue also suppresses
    * repeated and concurrent calls within this process.
    */
-  deliver(id: string, nowSeconds: number, deliver: RedemptionDelivery): Promise<RedemptionRecord> {
+  async deliver(id: string, nowSeconds: number, deliver: RedemptionDelivery): Promise<RedemptionRecord> {
     const active = this.inFlight.get(id);
     if (active) return active;
 
