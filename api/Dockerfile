@@ -18,7 +18,13 @@ RUN apk add --no-cache wget
 COPY package*.json ./
 
 # ── Development (hot-reload) ──────────────────────────────────────────────────
-FROM base AS development
+# Use Debian for the Codespaces Dev Container features (notably Docker-in-Docker),
+# which require an apt-based distribution.
+FROM node:20-bookworm-slim AS development
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends wget \
+    && rm -rf /var/lib/apt/lists/*
+COPY package*.json ./
 # Install ALL deps (including devDependencies for ts-node-dev)
 RUN npm ci
 COPY . .
