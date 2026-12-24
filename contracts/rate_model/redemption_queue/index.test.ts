@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  InMemoryRedemptionQueueStore,
+  RedemptionQueue,
+  RedemptionQueueError,
+  type RedemptionQueueEvent,
+} from './index';
+
+const request = (overrides: Partial<Parameters<RedemptionQueue['enqueue']>[0]> = {}) => ({
+  idempotencyKey: 'redeem-001',
+  userAddress: 'GUSER123',
+  assetAddress: 'CASSET123',
+  amount: 5000n,
+  cooldownSeconds: 60,
+  nowSeconds: 1_000,
+  ...overrides,
+});
+
+describe('idempotent redemption queue (#1904)', () => {
+  it('returns the original record for a replayed idempotency key', () => {
+    const queue = new RedemptionQueue();
+    const first = queue.enqueue(request());
+    const replay = queue.enqueue(request({ nowSeconds: 1_030 }));
+
+    expect(replay).toEqual(first);
+    expect(queue.list()).toHaveLength(1);
+    expect(queue.metrics.queued).toBe(1);
+  });
+
+  it('rejects reuse of a key with a different redemption payload', () => {
+    const queue = new RedemptionQueue();
+    queue.enqueue(request());
+
+    expect(() => queue.enqueue(request({ amount: 6000n }))).toThrow(RedemptionQueueError);
+    try {
+      queue.enqueue(request({ amount: 6000n }));
+    } catch (error) {
+      expect((error as RedemptionQueueError).code).toBe('IDEMPOTENCY_CONFLICT');
+    }
+    expect(queue.list()).toHaveLength(1);
+  });
+
+  it('validates identifiers, positive amounts and safe timestamps', () => {
+    const queue = new RedemptionQueue();
+    expect(() => queue.enqueue(request({ amount: 0n }))).toThrow(/invalid identifier, amount, or timestamp/);
+    expect(() => queue.enqueue(request({ idempotencyKey: 'bad key' }))).toThrow(RedemptionQueueError);
+    expect(() => queue.enqueue(request({ nowSeconds: Number.MAX_SAFE_INTEGER, cooldownSeconds: 1 }))).toThrow(RedemptionQueueError);
+  });
+
+  it('waits for cooldown and marks a successful delivery exactly once', async () => {
+    const events: RedemptionQueueEvent[] = [];
+    const queue = new RedemptionQueue({ onEvent: (event) => events.push(event) });
+    queue.enqueue(request());
+    const deliver = vi.fn(async (_record, key: string) => `receipt:${key}`);
+
+    await expect(queue.deliver('redeem-001', 1_059, deliver)).rejects.toMatchObject({
+      code: 'COOLDOWN_NOT_MET',
+    });
+    const delivered = await queue.deliver('redeem-001', 1_060, deliver);
+    const replay = await queue.deliver('redeem-001', 1_061, deliver);
+
+    expect(delivered.status).toBe('delivered');
+    expect(delivered.receipt).toBe('receipt:redeem-001');
+    expect(replay).toEqual(delivered);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(events.map((event) => event.type)).toEqual(['queued', 'delivery_started', 'delivered']);
+    expect(queue.metrics.delivered).toBe(1);
+  });
+
+  it('coalesces concurrent deliveries into one downstream call', async () => {
+    const queue = new RedemptionQueue();
+    queue.enqueue(request());
+    let resolveDelivery!: (value: string) => void;
+    const deliver = vi.fn(() => new Promise<string>((resolve) => { resolveDelivery = resolve; }));
+
+    const first = queue.deliver('redeem-001', 1_060, deliver);
+    const second = queue.deliver('redeem-001', 1_060, deliver);
+    resolveDelivery('shared-receipt');
+
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual(b);
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a failed delivery to be retried with the same stable key', async () => {
+    const store = new InMemoryRedemptionQueueStore();
+    const queue = new RedemptionQueue({ store });
+    queue.enqueue(request());
+    const failing = vi.fn(async () => { throw new Error('temporary outage'); });
+
+    await expect(queue.deliver('redeem-001', 1_060, failing)).rejects.toMatchObject({
+      code: 'DELIVERY_FAILED',
+    });
+    const succeeding = vi.fn(async (_record, key: string) => `ok:${key}`);
+    const result = await queue.deliver('redeem-001', 1_061, succeeding);
+
+    expect(result.status).toBe('delivered');
+    expect(result.deliveryAttempts).toBe(2);
+    expect(succeeding).toHaveBeenCalledWith(expect.objectContaining({ id: 'redeem-001' }), 'redeem-001');
+    expect(queue.metrics.deliveryFailures).toBe(1);
+  });
+
+  it('uses the injected store to retain idempotency state across queue instances', () => {
+    const store = new InMemoryRedemptionQueueStore();
+    const first = new RedemptionQueue({ store });
+    const original = first.enqueue(request());
+    const restarted = new RedemptionQueue({ store });
+
+    expect(restarted.enqueue(request({ nowSeconds: 1_020 }))).toEqual(original);
+    expect(restarted.list()).toHaveLength(1);
+  });
+
+  it('isolates observability hook failures', () => {
+    const queue = new RedemptionQueue({ onEvent: () => { throw new Error('sink down'); } });
+    expect(() => queue.enqueue(request())).not.toThrow();
+    expect(queue.get('redeem-001')?.status).toBe('queued');
+  });
+});
