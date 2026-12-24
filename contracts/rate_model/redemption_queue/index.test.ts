@@ -3,6 +3,7 @@ import {
   InMemoryRedemptionQueueStore,
   RedemptionQueue,
   RedemptionQueueError,
+  RedisRedemptionQueueStore,
   type RedemptionQueueEvent,
   type RedemptionRecord,
 } from './index';
@@ -192,6 +193,39 @@ describe('idempotent redemption queue (#1904)', () => {
     const restarted = new RedemptionQueue({ store });
 
     expect(await restarted.enqueue(request({ nowSeconds: 1_020 }))).toEqual(original);
+    expect(await restarted.list()).toHaveLength(1);
+  });
+
+  it('persists bigint records and idempotency mappings through the Redis adapter', async () => {
+    const values = new Map<string, string>();
+    const sets = new Map<string, Set<string>>();
+    const redis = {
+      get: async (key: string) => values.get(key) ?? null,
+      smembers: async (key: string) => [...(sets.get(key) ?? [])],
+      eval: async (_script: string, numberOfKeys: number, ...args: string[]) => {
+        if (numberOfKeys === 3) {
+          const [recordKey, idempotencyKey, indexKey, encoded, id] = args;
+          if (values.has(recordKey) || values.has(idempotencyKey)) return 0;
+          values.set(recordKey, encoded);
+          values.set(idempotencyKey, id);
+          const index = sets.get(indexKey) ?? new Set<string>();
+          index.add(id);
+          sets.set(indexKey, index);
+          return 1;
+        }
+        const [recordKey, encoded] = args;
+        if (!values.has(recordKey)) return 0;
+        values.set(recordKey, encoded);
+        return 1;
+      },
+    };
+    const store = new RedisRedemptionQueueStore(redis, 'test:queue');
+    const queue = new RedemptionQueue({ store });
+    const created = await queue.enqueue(request());
+    const restarted = new RedemptionQueue({ store });
+
+    expect(await restarted.enqueue(request({ nowSeconds: 1_020 }))).toEqual(created);
+    expect((await restarted.get('redeem-001'))?.amount).toBe(5000n);
     expect(await restarted.list()).toHaveLength(1);
   });
 
