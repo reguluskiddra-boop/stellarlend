@@ -92,7 +92,7 @@ describe('idempotent redemption queue (#1904)', () => {
     await expect(queue.deliver('redeem-001', 1_060, failing)).rejects.toMatchObject({
       code: 'DELIVERY_FAILED',
     });
-    const succeeding = vi.fn(async (_record, key: string) => `ok:${key}`);
+    const succeeding = vi.fn(async (_record: RedemptionRecord, key: string) => `ok:${key}`);
     const result = await queue.deliver('redeem-001', 1_061, succeeding);
 
     expect(result.status).toBe('delivered');
