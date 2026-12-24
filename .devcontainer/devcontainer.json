@@ -2,8 +2,7 @@
   "name": "StellarLend Development",
   "dockerComposeFile": "../docker/devnet/docker-compose.yml",
   "service": "api",
-  "workspaceFolder": "/workspace",
-  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
+  "workspaceFolder": "/workspaces/stellarlend",
   "shutdownAction": "stopCompose",
   "remoteEnv": {
     "PATH": "/usr/local/cargo/bin:${PATH}"
