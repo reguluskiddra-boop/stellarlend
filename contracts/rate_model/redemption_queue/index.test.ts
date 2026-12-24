@@ -135,6 +135,9 @@ describe('idempotent redemption queue (#1904)', () => {
 
     const first = queue.deliver('redeem-001', 1_060, deliver);
     const second = queue.deliver('redeem-001', 1_060, deliver);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     resolveDelivery('shared-receipt');
 
     const [a, b] = await Promise.all([first, second]);
@@ -144,7 +147,7 @@ describe('idempotent redemption queue (#1904)', () => {
 
   it('clears the in-flight operation when a delivery adapter throws synchronously', async () => {
     const queue = new RedemptionQueue();
-    queue.enqueue(request());
+    await queue.enqueue(request());
     const synchronousFailure = vi.fn(() => {
       throw new Error('synchronous provider failure');
     });
