@@ -41,6 +41,30 @@ describe('idempotent redemption queue (#1904)', () => {
     expect(queue.list()).toHaveLength(1);
   });
 
+  it('handles a concurrent create race without duplicating a redemption', () => {
+    const backing = new InMemoryRedemptionQueueStore();
+    let firstCreate = true;
+    const racingStore = {
+      get: (id: string) => backing.get(id),
+      findByIdempotencyKey: (key: string) => backing.findByIdempotencyKey(key),
+      list: () => backing.list(),
+      update: (record: RedemptionRecord) => backing.update(record),
+      create: (record: RedemptionRecord) => {
+        if (firstCreate) {
+          firstCreate = false;
+          backing.create(record);
+          throw new Error('unique key already inserted by another worker');
+        }
+        backing.create(record);
+      },
+    };
+    const queue = new RedemptionQueue({ store: racingStore });
+    const result = queue.enqueue(request());
+
+    expect(result.idempotencyKey).toBe('redeem-001');
+    expect(queue.list()).toHaveLength(1);
+  });
+
   it('validates identifiers, positive amounts and safe timestamps', () => {
     const queue = new RedemptionQueue();
     expect(() => queue.enqueue(request({ amount: 0n }))).toThrow(/invalid identifier, amount, or timestamp/);
